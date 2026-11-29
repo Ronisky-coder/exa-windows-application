@@ -47,7 +47,7 @@ test('a normal start opens Exa; --hidden does not', async () => {
   const w = exa(); assert.deepStrictEqual(w.loaded, ['https://site.test/new']);
   w.once_(); assert.ok(w.shown);
   assert.ok(log.shortcuts['Alt+Space'], 'Alt+Space registered');
-  assert.deepStrictEqual(Object.keys(log.handlers).sort(), ['picker:cancel', 'picker:init', 'picker:list', 'picker:send']);
+  assert.deepStrictEqual(Object.keys(log.handlers).sort(), ['picker:cancel', 'picker:init', 'picker:list', 'picker:send', 'update:install']);
   const n = log.wins.length; log.appOn['second-instance']({}, ['Exa.exe', '--hidden']); assert.strictEqual(log.wins.length, n);
 });
 
@@ -157,4 +157,17 @@ test('tray: start with Windows toggle and Quit', () => {
 
 test('a second copy of the app quits at once', () => {
   log.lock = false; log.quit = false; start(); assert.ok(log.quit);
+});
+
+test('in-app update: only Exa\'s own page may ask, only for Openwist addresses, and a bad file is never run', async () => {
+  const w = exa(); w.webContents.getURL = () => 'https://site.test/new';
+  const own = { sender: w.webContents, senderFrame: { url: 'https://site.test/new' } };
+  const other = { sender: {}, senderFrame: { url: 'https://evil.example/' } };
+  await assert.rejects(async () => log.handlers['update:install'](other, 'https://exa.openwist.com/download/windows'), /Not allowed/);
+  const spawned = []; const cp = require('child_process'); const sp = cp.spawn; cp.spawn = (...a) => { spawned.push(a); return { unref() {} }; };
+  const r1 = await log.handlers['update:install'](own, 'https://evil.example/Exa-Setup.exe');     // refused address: reports failure, runs nothing
+  assert.deepStrictEqual(r1, { ok: false }); assert.strictEqual(spawned.length, 0);
+  const r2 = await log.handlers['update:install'](own, 'http://exa.openwist.com/download/windows');
+  assert.deepStrictEqual(r2, { ok: false }); assert.strictEqual(spawned.length, 0);
+  cp.spawn = sp;
 });

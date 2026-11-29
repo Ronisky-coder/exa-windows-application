@@ -80,7 +80,7 @@ function exaWindow(quiet) {
   if (state.exa && !state.exa.isDestroyed()) return state.exa;
   const w = new BrowserWindow({
     width: 1100, height: 780, minWidth: 380, minHeight: 520, show: false, title: 'Exa Assistant', icon: icon(), autoHideMenuBar: true,
-    backgroundColor: '#262624', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    backgroundColor: '#262624', webPreferences: { preload: path.join(__dirname, 'update-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   w.setMenuBarVisibility(false);
   w.on('page-title-updated', (e) => e.preventDefault());          // the title bar and taskbar always say Exa Assistant
@@ -200,7 +200,40 @@ function handle(argv) {
 
 // The picker may only ask about the folder that was right-clicked, and only from its own window.
 function fromPicker(e) { return !!state.picker && !state.picker.isDestroyed() && e.sender === state.picker.webContents && !!state.root; }
+// In-app update: the Exa page (only from Exa's own address) asks for the new installer; it is downloaded to the temp folder, checked to be a
+// Windows program of a sensible size, then run quietly. The installer closes this app, replaces it and opens it again.
+function fromExaPage(e) {
+  try { return !!state.exa && !state.exa.isDestroyed() && e.sender === state.exa.webContents && new URL(e.senderFrame ? e.senderFrame.url : e.sender.getURL()).origin === SITE_ORIGIN; } catch (_) { return false; }
+}
+function tellUpdate(state_, pct, msg) { try { if (state.exa && !state.exa.isDestroyed()) state.exa.webContents.send('update:state', { state: state_, pct, msg: msg || '' }); } catch (_) {} }
+async function installUpdate(url) {
+  const u = new URL(String(url));
+  if (u.protocol !== 'https:' || !(u.hostname === 'openwist.com' || u.hostname.endsWith('.openwist.com'))) throw new Error('That update address is not allowed.');
+  const fs = require('fs'), os = require('os'), cp = require('child_process');
+  const file = path.join(os.tmpdir(), 'Exa-Setup-update.exe');
+  try { fs.rmSync(file, { force: true }); } catch (_) {}
+  tellUpdate('downloading', 0);
+  const res = await net.fetch(u.toString(), { redirect: 'follow' });
+  if (!res.ok) throw new Error('The download did not start (error ' + res.status + ').');
+  const total = Number(res.headers.get('content-length')) || 0; let got = 0, last = -1;
+  const out = fs.createWriteStream(file); const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    out.write(Buffer.from(value)); got += value.length;
+    const pct = total ? Math.floor(got * 100 / total) : 0; if (pct !== last) { last = pct; tellUpdate('downloading', pct); }
+  }
+  await new Promise((r) => out.end(r));
+  const head = Buffer.alloc(2); const fd = fs.openSync(file, 'r'); fs.readSync(fd, head, 0, 2, 0); fs.closeSync(fd);
+  if (got < 5000000 || head.toString('latin1') !== 'MZ') { try { fs.rmSync(file, { force: true }); } catch (_) {} throw new Error('The downloaded file is incomplete. Try again.'); }
+  tellUpdate('installing', 100);
+  const child = cp.spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }); child.unref();
+  state.quitting = true; setTimeout(() => app.quit(), 600);
+}
 function registerIpc() {
+  ipcMain.handle('update:install', async (e, url) => {
+    if (!fromExaPage(e)) throw new Error('Not allowed.');
+    try { await installUpdate(url); return { ok: true }; } catch (err) { tellUpdate('error', 0, String(err && err.message || 'The update could not be installed.')); return { ok: false }; }
+  });
   ipcMain.handle('picker:init', (e) => { if (!fromPicker(e)) throw new Error('Not allowed.'); return Object.assign(core.listDir(state.root, state.root), { theme: state.theme }); });
   ipcMain.handle('picker:list', (e, dir) => { if (!fromPicker(e)) throw new Error('Not allowed.'); return Object.assign(core.listDir(state.root, String(dir)), { theme: state.theme }); });
   ipcMain.handle('picker:send', async (e, paths) => {
