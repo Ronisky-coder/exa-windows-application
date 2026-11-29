@@ -76,9 +76,14 @@ test('postHandoff', async () => {
   const code = (n, j) => async () => ({ status: n, ok: n < 300, json: async () => j });
   await assert.rejects(core.postHandoff('x', {}, code(429, {})), /a lot in a short time/);
   await assert.rejects(core.postHandoff('x', {}, code(413, {})), /too big/);
-  await assert.rejects(core.postHandoff('x', {}, code(200, { id: '../etc' })), /unexpected/);
-  await assert.rejects(core.postHandoff('x', {}, code(500, {})), /unexpected/);
-  await assert.rejects(core.postHandoff('x', {}, async () => { throw new Error('ECONNREFUSED'); }), /could not reach Exa/);
+  const nap = async () => {};
+  await assert.rejects(core.postHandoff('x', {}, code(200, { id: '../etc' }), nap), /could not take that/);
+  await assert.rejects(core.postHandoff('x', {}, code(500, { detail: 'Boom' }), nap), /problem on its side \(error 500\)\. Try again in a minute\. Boom/);
+  await assert.rejects(core.postHandoff('x', {}, code(400, { detail: 'No files were chosen.' }), nap), /No files were chosen/);
+  await assert.rejects(core.postHandoff('x', {}, async () => { throw new Error('ECONNREFUSED'); }, nap), /could not reach Exa/);
+  let n = 0; const wake = async () => (++n < 3 ? { status: 503, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => ({ id: 'd'.repeat(32) }) });
+  assert.strictEqual(await core.postHandoff('x', {}, wake, nap), 'd'.repeat(32)); assert.strictEqual(n, 3);
+  let m = 0; await assert.rejects(core.postHandoff('x', {}, async () => { m++; return { status: 502, ok: false, json: async () => ({}) }; }, nap), /not answering right now \(error 502\)/); assert.strictEqual(m, 4);
 });
 
 test('handoffUrl', () => assert.strictEqual(core.handoffUrl('https://exa.openwist.com/', 'b'.repeat(32)), 'https://exa.openwist.com/new?handoff=' + 'b'.repeat(32)));

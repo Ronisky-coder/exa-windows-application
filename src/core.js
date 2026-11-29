@@ -86,21 +86,35 @@ function buildBundle(paths, root, origin, name) {
   return { kind: 'bundle', origin: origin === 'folder' ? 'folder' : 'file', name: name || 'Files', files };
 }
 
-async function postHandoff(api, bundle, fetchImpl) {
-  const f = fetchImpl || fetch;
-  let r;
-  try {
-    r = await f(String(api).replace(/\/+$/, '') + '/api/handoff', {
-      method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(bundle),
-    });
-  } catch (_) { throw new Error('Ask Exa could not reach Exa. Check your internet connection and try again.'); }
+// Exa's server can be asleep (the first request after a quiet spell is answered with 502/503/504 while it wakes up), so those answers and
+// dropped connections are tried again a few times before giving up. Other answers are explained in plain words, with the status number.
+const WAKE = new Set([502, 503, 504]);
+const RETRY = [0, 4000, 9000, 15000];
+async function postHandoff(api, bundle, fetchImpl, sleepImpl) {
+  const f = fetchImpl || fetch, sleep = sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const delays = RETRY.slice();
+  let r = null, lost = false;
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i]) await sleep(delays[i]);
+    try {
+      r = await f(String(api).replace(/\/+$/, '') + '/api/handoff', {
+        method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(bundle),
+      });
+      lost = false;
+    } catch (_) { r = null; lost = true; continue; }
+    if (!WAKE.has(r.status)) break;
+  }
+  if (lost || !r) throw new Error('Ask Exa could not reach Exa. Check your internet connection and try again.');
   if (r.status === 429) throw new Error('You used Ask Exa a lot in a short time. Wait a minute and try again.');
   if (r.status === 413) throw new Error('That is too big for Ask Exa to send.');
+  if (WAKE.has(r.status)) throw new Error('Exa is not answering right now (error ' + r.status + '). It may be starting up. Wait a minute and try again.');
   let j = null; try { j = await r.json(); } catch (_) {}
-  if (!r.ok || !j || !/^[0-9a-f]{32}$/.test(j.id || '')) throw new Error('Exa sent back something unexpected. Try again.');
-  return j.id;
+  if (r.ok && j && /^[0-9a-f]{32}$/.test(j.id || '')) return j.id;
+  const said = j && typeof j.detail === 'string' ? j.detail.slice(0, 160) : '';
+  if (r.status >= 500) throw new Error('Exa had a problem on its side (error ' + r.status + '). Try again in a minute.' + (said ? ' ' + said : ''));
+  throw new Error(said || 'Exa could not take that (error ' + r.status + '). Try again.');
 }
 
 const handoffUrl = (site, id) => String(site).replace(/\/+$/, '') + '/new?handoff=' + id;
 
-module.exports = { LIMITS, DEFAULT_API, DEFAULT_SITE, parseArgs, isInside, listDir, buildBundle, postHandoff, handoffUrl, mimeFor };
+module.exports = { RETRY, LIMITS, DEFAULT_API, DEFAULT_SITE, parseArgs, isInside, listDir, buildBundle, postHandoff, handoffUrl, mimeFor };

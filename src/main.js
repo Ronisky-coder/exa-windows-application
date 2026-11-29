@@ -231,6 +231,10 @@ function makeTray() {
   state.tray = t;
 }
 
+// Nothing unexpected inside the app may ever show a technical box: it is written to the log (%APPDATA%\\Exa\\last-run.log) and the app carries on.
+process.on('uncaughtException', (e) => { try { note('uncaught: ' + ((e && e.stack) || e)); } catch (_) {} });
+process.on('unhandledRejection', (e) => { try { note('unhandled: ' + ((e && e.stack) || e)); } catch (_) {} });
+
 function start() {
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
   app.setAppUserModelId('com.openwist.exa');

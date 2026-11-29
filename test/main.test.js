@@ -31,6 +31,7 @@ const orig = Module._load; Module._load = function (r, ...a) { return r === 'ele
 process.env.EXA_API = 'https://api.test'; process.env.EXA_SITE = 'https://site.test';
 const sent = []; global.fetch = async (u, o) => { sent.push({ u, body: JSON.parse(o.body) }); return { status: 200, ok: true, json: async () => ({ id: 'c'.repeat(32) }) }; };
 const { start, state } = require('../src/main');
+require('../src/core').RETRY.splice(1);      // no waiting between tries in tests
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'exa-m-'));
 const dir = path.join(tmp, 'Docs'); fs.mkdirSync(path.join(dir, 'Sub'), { recursive: true });
