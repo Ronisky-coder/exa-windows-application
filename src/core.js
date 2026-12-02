@@ -90,6 +90,13 @@ function buildBundle(paths, root, origin, name) {
 // dropped connections are tried again a few times before giving up. Other answers are explained in plain words, with the status number.
 const WAKE = new Set([502, 503, 504]);
 const RETRY = [0, 4000, 9000, 15000];
+async function stoppedBy(r) {
+  try {
+    const j = await (r.clone ? r.clone() : r).json(); const d = j && j.detail;
+    if (d && typeof d === 'object' && /^(maintenance|chat_paused)$/.test(d.code || '')) return String(d.message || 'Exa is down for maintenance. Please try again soon.').slice(0, 200);
+  } catch (_) {}
+  return '';
+}
 async function postHandoff(api, bundle, fetchImpl, sleepImpl) {
   const f = fetchImpl || fetch, sleep = sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const delays = RETRY.slice();
@@ -103,6 +110,8 @@ async function postHandoff(api, bundle, fetchImpl, sleepImpl) {
       lost = false;
     } catch (_) { r = null; lost = true; continue; }
     if (!WAKE.has(r.status)) break;
+    // a 503 that Exa wrote itself (maintenance, chat paused) is an answer, not a server waking up: show it at once instead of retrying
+    if (r.status === 503) { const said = await stoppedBy(r); if (said) throw new Error(said); }
   }
   if (lost || !r) throw new Error('Ask Exa could not reach Exa. Check your internet connection and try again.');
   if (r.status === 429) throw new Error('You used Ask Exa a lot in a short time. Wait a minute and try again.');
